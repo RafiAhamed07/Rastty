@@ -25,8 +25,13 @@ use thiserror::Error;
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum MlError {
     /// The shapes of two inputs do not match (e.g. `X` rows vs `y` length).
-    #[error("shape mismatch: expected {expected}, got {got}")]
-    ShapeMismatch { expected: usize, got: usize },
+    /// Each field is a `(rows, cols)` pair so `2×3` vs `3×2` stays distinct
+    /// even though both hold 6 elements.
+    #[error("shape mismatch: expected ({expected:?}), got ({got:?})")]
+    ShapeMismatch {
+        expected: (usize, usize),
+        got: (usize, usize),
+    },
 
     /// An input matrix or vector was empty.
     #[error("empty input")]
