@@ -14,6 +14,7 @@
 //! in library code).
 
 pub mod error;
+pub mod linalg;
 pub mod traits;
 
 pub use error::MlError;
