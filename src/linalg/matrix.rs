@@ -10,6 +10,7 @@
 //! keep their data; only `from_vec` takes ownership of its input `Vec<f64>`.
 
 use crate::MlError;
+use std::fmt;
 
 /// An `m×n` matrix stored row-major as `Vec<f64>`.
 ///
@@ -393,6 +394,25 @@ impl Matrix {
             cols: other.cols,
             data,
         })
+    }
+}
+
+impl fmt::Display for Matrix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for r in 0..self.rows {
+            if r > 0 {
+                writeln!(f)?;
+            }
+            write!(f, "[")?;
+            for c in 0..self.cols {
+                if c > 0 {
+                    write!(f, ", ")?;
+                }
+                write!(f, "{}", self.data[r * self.cols + c])?;
+            }
+            write!(f, "]")?;
+        }
+        Ok(())
     }
 }
 
