@@ -343,6 +343,51 @@ impl Matrix {
         })
     }
 
+    /// Select rows by index: `result[i] = self[indices[i]]`.
+    ///
+    /// Math note: the result has `indices.len()` rows and the same number of
+    /// columns as `self`; element `(i, c)` of the result is element
+    /// `(indices[i], c)` of `self`. `self` is borrowed and unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MlError::InvalidParameter` when any index is `>= self.rows`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustml::linalg::Matrix;
+    ///
+    /// let m = Matrix::from_vec(3, 2, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    /// let s = m.select_rows(&[2, 0]).unwrap();
+    /// assert_eq!((s.rows(), s.cols()), (2, 2));
+    /// assert_eq!(*s.get((0, 0)).unwrap(), 5.0);
+    /// assert_eq!(*s.get((1, 1)).unwrap(), 2.0);
+    /// assert!(m.select_rows(&[3]).is_err());
+    /// ```
+    pub fn select_rows(&self, indices: &[usize]) -> Result<Matrix, MlError> {
+        for &idx in indices {
+            if idx >= self.rows {
+                return Err(MlError::InvalidParameter(format!(
+                    "row index {idx} out of bounds for matrix with {} rows",
+                    self.rows
+                )));
+            }
+        }
+        let mut data = Vec::with_capacity(indices.len() * self.cols);
+        for &idx in indices {
+            let base = idx * self.cols;
+            for c in 0..self.cols {
+                data.push(self.data[base + c]);
+            }
+        }
+        Ok(Matrix {
+            rows: indices.len(),
+            cols: self.cols,
+            data,
+        })
+    }
+
     /// Matrix multiplication: `self × other`.
     ///
     /// Math note: an `m×k` matrix times a `k×n` matrix yields an `m×n`
@@ -647,6 +692,46 @@ mod tests {
         let a = Matrix::from_vec(2, 3, vec![1.0; 6]).unwrap();
         let b = Matrix::from_vec(2, 3, vec![1.0; 6]).unwrap();
         assert!(matches!(a.matmul(&b), Err(MlError::ShapeMismatch { .. })));
+    }
+
+    // --- select_rows ---
+
+    #[test]
+    fn select_rows_hand_computed() {
+        // Hand-computed: rows [2, 0] of [[1, 2], [3, 4], [5, 6]] ->
+        // [[5, 6], [1, 2]].
+        let m = Matrix::from_vec(3, 2, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+        let s = m.select_rows(&[2, 0]).unwrap();
+        assert_eq!((s.rows(), s.cols()), (2, 2));
+        assert_eq!(*s.get((0, 0)).unwrap(), 5.0);
+        assert_eq!(*s.get((0, 1)).unwrap(), 6.0);
+        assert_eq!(*s.get((1, 0)).unwrap(), 1.0);
+        assert_eq!(*s.get((1, 1)).unwrap(), 2.0);
+        // Original unchanged (borrow).
+        assert_eq!(*m.get((0, 0)).unwrap(), 1.0);
+    }
+
+    #[test]
+    fn select_rows_out_of_bounds_err() {
+        let m = Matrix::new(2, 3).unwrap();
+        assert!(matches!(
+            m.select_rows(&[0, 2]),
+            Err(MlError::InvalidParameter { .. })
+        ));
+    }
+
+    #[test]
+    fn select_rows_empty_indices() {
+        let m = Matrix::new(3, 2).unwrap();
+        let s = m.select_rows(&[]).unwrap();
+        assert_eq!((s.rows(), s.cols()), (0, 2));
+    }
+
+    #[test]
+    fn select_rows_all_in_order_matches_original() {
+        let m = Matrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        let s = m.select_rows(&[0, 1]).unwrap();
+        assert_eq!(s.data, m.data);
     }
 
     // --- zero-sized matrices ---

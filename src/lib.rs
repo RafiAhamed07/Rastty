@@ -13,6 +13,7 @@
 //! `Option<...>`, and return `Result<T, MlError>` (never `unwrap`/`panic!`
 //! in library code).
 
+pub mod data;
 pub mod error;
 pub mod linalg;
 pub mod traits;

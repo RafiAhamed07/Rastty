@@ -63,6 +63,22 @@ impl Vector {
         self.data.len()
     }
 
+    /// Returns `true` if the vector contains no elements.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustml::linalg::Vector;
+    ///
+    /// let v = Vector::from_vec(vec![1.0, 2.0, 3.0]).unwrap();
+    /// assert!(!v.is_empty());
+    /// assert!(Vector::from_vec(vec![]).is_err());
+    /// ```
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
     /// Bounds-checked element access returning `Result`, never panicking.
     ///
     /// Math note: valid only when `0 <= i < len`.
