@@ -44,4 +44,22 @@ pub enum MlError {
     /// A hyperparameter or other user-supplied value was invalid.
     #[error("invalid parameter: {0}")]
     InvalidParameter(String),
+
+    /// Reading a CSV file failed (e.g. file not found or not readable).
+    /// The OS message is embedded as a `String` because `String` does not
+    /// implement `std::error::Error`, so `#[source]` cannot be used while
+    /// keeping `#[derive(PartialEq, Eq)]` on `MlError`.
+    #[error("csv io error: {0}")]
+    CsvIo(String),
+
+    /// A single CSV line could not be parsed. `line` is the 1-based line
+    /// number in the original text; `message` describes the problem
+    /// (ragged row, non-numeric field, NaN/inf, quote char, …).
+    #[error("csv parse error at line {line}: {message}")]
+    CsvParse { line: usize, message: String },
+
+    /// The CSV input (after BOM/blank-line/header stripping) contains no
+    /// data rows at all.
+    #[error("csv input is empty: no data rows")]
+    CsvEmpty,
 }
