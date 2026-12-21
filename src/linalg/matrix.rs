@@ -440,9 +440,220 @@ impl Matrix {
             data,
         })
     }
+
+    /// Matrix-by-vector product: `self × x` with `x` a length-`self.cols`
+    /// column vector. `self` is borrowed and unchanged; the result owns its
+    /// data, so a `Vector` result is just `Vector::from_vec(out)` if you need
+    /// one.
+    ///
+    /// Math note: `(self · x)[r] = sum_c self[(r, c)] * x[c]` for `r = 0..rows`,
+    /// an `m`-vector from an `m×n` times an `n`-vector.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MlError::ShapeMismatch` when `x.len() != self.cols`.
+    ///
+    /// # Panics / finiteness
+    ///
+    /// Does not validate that `x` or `self` contain only finite values; the
+    /// caller may pass NaN/inf and will get NaN/inf out. If you need rejected
+    /// non-finite input, call [`Matrix::solve`] on a square system instead,
+    /// which validates `A` and `b` up front.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustml::linalg::Matrix;
+    ///
+    /// let m = Matrix::from_vec(2, 3, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    /// assert_eq!(m.matvec(&[1.0, 2.0, 3.0]).unwrap(), vec![14.0, 32.0]);
+    /// ```
+    pub fn matvec(&self, x: &[f64]) -> Result<Vec<f64>, MlError> {
+        if x.len() != self.cols {
+            return Err(MlError::ShapeMismatch {
+                expected: (self.cols, 0),
+                got: (x.len(), 0),
+            });
+        }
+        let mut out = vec![0.0; self.rows];
+        for r in 0..self.rows {
+            let mut acc = 0.0;
+            for c in 0..self.cols {
+                acc += self.data[r * self.cols + c] * x[c];
+            }
+            out[r] = acc;
+        }
+        Ok(out)
+    }
+
+    /// Transposed matrix-by-vector product: `selfᵀ × x` with `x` a
+    /// length-`self.rows` column vector. Equivalent to
+    /// `self.transpose()?.matvec(x)` but without building the transpose.
+    ///
+    /// Math note: `(selfᵀ · x)[c] = sum_r self[(r, c)] * x[r]` for `c =
+    /// 0..cols`, an `n`-vector from an `m×n` times an `m`-vector.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MlError::ShapeMismatch` when `x.len() != self.rows`.
+    ///
+    /// # Panics / finiteness
+    ///
+    /// Does not validate that `x` or `self` contain only finite values; the
+    /// caller may pass NaN/inf and will get NaN/inf out. For a fallible
+    /// finite-only path on a square system see [`Matrix::solve`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustml::linalg::Matrix;
+    ///
+    /// let m = Matrix::from_vec(3, 2, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    /// assert_eq!(m.t_matvec(&[1.0, 2.0, 3.0]).unwrap(), vec![22.0, 28.0]);
+    /// ```
+    pub fn t_matvec(&self, x: &[f64]) -> Result<Vec<f64>, MlError> {
+        if x.len() != self.rows {
+            return Err(MlError::ShapeMismatch {
+                expected: (self.rows, 0),
+                got: (x.len(), 0),
+            });
+        }
+        let mut out = vec![0.0; self.cols];
+        for c in 0..self.cols {
+            let mut acc = 0.0;
+            for r in 0..self.rows {
+                acc += self.data[r * self.cols + c] * x[r];
+            }
+            out[c] = acc;
+        }
+        Ok(out)
+    }
+
+    /// Solve `self · x = b` by Gaussian elimination with partial pivoting on
+    /// working copies (`self` and `b` are borrowed and unchanged).
+    ///
+    /// Math note: for a square `n×n` `self` and length-`n` `b`, returns `x`
+    /// such that `self · x = b`, when `self` is numerically non-singular.
+    ///
+    /// # Errors
+    ///
+    /// - `MlError::ShapeMismatch` when `self` is not square or `b.len() !=
+    ///   self.rows`.
+    /// - `MlError::InvalidParameter` when any entry of `self` or `b` is NaN
+    ///   or infinite.
+    /// - `MlError::SingularMatrix` when `|pivot| <= PIVOT_TOLERANCE *
+    ///   max|self|` for the pivot found by partial pivoting.
+    ///
+    /// # Edge cases
+    ///
+    /// `solve` on a `0×0` matrix with empty `b` returns `Ok(vec![])`; a
+    /// `0×N` matrix (`N > 0`) is non-square and returns `ShapeMismatch`.
+    ///
+    /// # Panics / finiteness
+    ///
+    /// Never panics; rejects non-finite input instead of returning NaN.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustml::linalg::Matrix;
+    ///
+    /// let m = Matrix::from_vec(2, 2, vec![2.0, 1.0, 1.0, 3.0]).unwrap();
+    /// assert_eq!(m.solve(&[5.0, 10.0]).unwrap(), vec![1.0, 3.0]);
+    /// ```
+    #[allow(clippy::many_single_char_names)]
+    pub fn solve(&self, b: &[f64]) -> Result<Vec<f64>, MlError> {
+        if self.rows != self.cols {
+            return Err(MlError::ShapeMismatch {
+                expected: (self.rows, self.cols),
+                got: (self.rows, self.rows),
+            });
+        }
+        if b.len() != self.rows {
+            return Err(MlError::ShapeMismatch {
+                expected: (self.rows, 0),
+                got: (b.len(), 0),
+            });
+        }
+        let n = self.rows;
+        if n == 0 {
+            return Ok(vec![]);
+        }
+        let mut a = self.data.clone();
+        let mut r = b.to_vec();
+        // Check every entry explicitly: f64::max(NaN, x) returns x, so a
+        // max-based scale would silently hide NaN and let it reach the
+        // pivots.
+        if !self.data.iter().all(|&v| v.is_finite()) {
+            return Err(MlError::InvalidParameter(
+                "matrix contains NaN or infinite entries".to_string(),
+            ));
+        }
+        if !b.iter().all(|&v| v.is_finite()) {
+            return Err(MlError::InvalidParameter(
+                "b contains NaN or infinite entries".to_string(),
+            ));
+        }
+        // Safe now that every entry is finite; used as the pivot tolerance
+        // scale so results do not depend on the units of the input.
+        let scale = self.data.iter().fold(0.0f64, |acc, &v| acc.max(v.abs()));
+        for k in 0..n {
+            // Partial pivoting: pick the largest |a[i][k]| in column k.
+            // The range k..n is never empty (k < n), so fold it to an
+            // index instead of unwrapping an Option.
+            let piv = (k..n).fold(k, |piv, i| {
+                if a[i * n + k].abs() > a[piv * n + k].abs() {
+                    i
+                } else {
+                    piv
+                }
+            });
+            let tol = 1e-12 * scale;
+            if a[piv * n + k].abs() <= tol {
+                return Err(MlError::SingularMatrix);
+            }
+            if piv != k {
+                // swap whole rows (all columns, not just k..n) so previous
+                // elimination columns stay consistent with the rows
+                for c in 0..n {
+                    a.swap(k * n + c, piv * n + c);
+                }
+                r.swap(k, piv);
+            }
+            // elimination
+            for i in (k + 1)..n {
+                let factor = a[i * n + k] / a[k * n + k];
+                for j in k..n {
+                    a[i * n + j] -= factor * a[k * n + j];
+                }
+                r[i] -= factor * r[k];
+            }
+        }
+        // Back substitution on the now upper-triangular system.
+        let mut x = vec![0.0; n];
+        for i in (0..n).rev() {
+            let mut acc = r[i];
+            for j in (i + 1)..n {
+                acc -= a[i * n + j] * x[j];
+            }
+            x[i] = acc / a[i * n + i];
+        }
+        Ok(x)
+    }
 }
 
 impl fmt::Display for Matrix {
+    /// Prints the matrix row by row, each row on its own line in `[a, b, c]`
+    /// form; a 1-row matrix prints on one line.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustml::linalg::Matrix;
+    ///
+    /// let m = Matrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+    /// assert_eq!(format!("{m}"), "[1, 2]\n[3, 4]");
+    /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for r in 0..self.rows {
             if r > 0 {
@@ -773,5 +984,209 @@ mod tests {
         let c = a.add(&b).unwrap();
         assert_eq!((c.rows(), c.cols()), (0, 3));
         assert_eq!(c.data.len(), 0);
+    }
+
+    // --- matvec / t_matvec ---
+
+    #[test]
+    fn matvec_hand_computed() {
+        // [[1, 2, 3], [4, 5, 6]] (2x3) x [1, 2, 3] = [14, 32].
+        let a = Matrix::from_vec(2, 3, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+        assert_eq!(a.matvec(&[1.0, 2.0, 3.0]).unwrap(), vec![14.0, 32.0]);
+    }
+
+    #[test]
+    fn matvec_one_by_one() {
+        let a = Matrix::from_vec(1, 1, vec![5.0]).unwrap();
+        assert_eq!(a.matvec(&[3.0]).unwrap(), vec![15.0]);
+    }
+
+    #[test]
+    fn matvec_empty() {
+        // 0x2 times a length-2 vector yields an empty result.
+        let a = Matrix::new(0, 2).unwrap();
+        assert_eq!(a.matvec(&[1.0, 2.0]).unwrap(), Vec::<f64>::new());
+    }
+
+    #[test]
+    fn matvec_wrong_length_err() {
+        let a = Matrix::new(2, 3).unwrap();
+        assert!(matches!(
+            a.matvec(&[1.0, 2.0]),
+            Err(MlError::ShapeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn t_matvec_hand_computed() {
+        // A = [[1, 2], [3, 4], [5, 6]] (3x2), A^T [1, 2, 3] = [22, 28].
+        let a = Matrix::from_vec(3, 2, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+        assert_eq!(a.t_matvec(&[1.0, 2.0, 3.0]).unwrap(), vec![22.0, 28.0]);
+    }
+
+    #[test]
+    fn t_matvec_wrong_length_err() {
+        // 2x3 transposed has 2 rows, so x must have length 2; 3 is wrong.
+        let a = Matrix::new(2, 3).unwrap();
+        assert!(matches!(
+            a.t_matvec(&[1.0, 2.0, 3.0]),
+            Err(MlError::ShapeMismatch { .. })
+        ));
+    }
+
+    // --- solve ---
+
+    #[test]
+    fn solve_zero_by_zero() {
+        // 0x0 with empty b solves to the empty vector; 0xN (N > 0) is non-square.
+        let a = Matrix::new(0, 0).unwrap();
+        assert_eq!(a.solve(&[]).unwrap(), vec![]);
+        let a = Matrix::new(0, 2).unwrap();
+        assert!(matches!(a.solve(&[]), Err(MlError::ShapeMismatch { .. })));
+    }
+
+    #[test]
+    fn solve_wrong_b_length_err() {
+        let a = Matrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert!(matches!(
+            a.solve(&[1.0]),
+            Err(MlError::ShapeMismatch { .. })
+        ));
+        assert!(matches!(
+            a.solve(&[1.0, 2.0, 3.0]),
+            Err(MlError::ShapeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn solve_non_square_err() {
+        let a = Matrix::new(2, 3).unwrap();
+        assert!(matches!(
+            a.solve(&[1.0, 2.0]),
+            Err(MlError::ShapeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn solve_permutation_hand_computed() {
+        // [[0, 1], [1, 0]] x [2, 3] = [3, 2] (exercises row pivoting).
+        let a = Matrix::from_vec(2, 2, vec![0.0, 1.0, 1.0, 0.0]).unwrap();
+        assert_eq!(a.solve(&[2.0, 3.0]).unwrap(), vec![3.0, 2.0]);
+    }
+
+    #[test]
+    fn solve_three_by_three_hand_computed() {
+        // [[2,1,-1],[-3,-1,2],[-2,1,2]] x = [8,-11,-3] -> [2,3,-1].
+        let a =
+            Matrix::from_vec(3, 3, vec![2.0, 1.0, -1.0, -3.0, -1.0, 2.0, -2.0, 1.0, 2.0]).unwrap();
+        let x = a.solve(&[8.0, -11.0, -3.0]).unwrap();
+        assert_relative_eq!(x[0], 2.0, epsilon = 1e-10);
+        assert_relative_eq!(x[1], 3.0, epsilon = 1e-10);
+        assert_relative_eq!(x[2], -1.0, epsilon = 1e-10);
+    }
+
+    #[test]
+    fn solve_small_systems_hand_computed() {
+        // [[2,1],[1,3]] x [5,10] = [1,3].
+        let a = Matrix::from_vec(2, 2, vec![2.0, 1.0, 1.0, 3.0]).unwrap();
+        let x = a.solve(&[5.0, 10.0]).unwrap();
+        assert_relative_eq!(x[0], 1.0, epsilon = 1e-10);
+        assert_relative_eq!(x[1], 3.0, epsilon = 1e-10);
+        // [[4]] x [8] = [2].
+        let a = Matrix::from_vec(1, 1, vec![4.0]).unwrap();
+        let x = a.solve(&[8.0]).unwrap();
+        assert_relative_eq!(x[0], 2.0, epsilon = 1e-10);
+    }
+
+    #[test]
+    fn solve_residual_norm_is_tiny() {
+        // 5x5 Hilbert matrix; ||A x_hat - b||_inf should be near zero.
+        let hilbert: Vec<f64> = (0..5)
+            .flat_map(|i| (0..5).map(move |j| 1.0 / f64::from(i + j + 1)))
+            .collect();
+        let a = Matrix::from_vec(5, 5, hilbert).unwrap();
+        let b = a.matvec(&[1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();
+        let x_hat = a.solve(&b).unwrap();
+        let ax = a.matvec(&x_hat).unwrap();
+        let residual: f64 = ax
+            .iter()
+            .zip(b.iter())
+            .map(|(&ai, &bi)| (ai - bi).abs())
+            .fold(0.0f64, f64::max);
+        assert!(residual < 1e-9, "residual {residual} not near zero");
+    }
+
+    #[test]
+    fn solve_scale_invariance() {
+        // A * 1e-9 solves the same system; singular * 1e9 still errors.
+        let a =
+            Matrix::from_vec(3, 3, vec![2.0, 1.0, -1.0, -3.0, -1.0, 2.0, -2.0, 1.0, 2.0]).unwrap();
+        let b = a.matvec(&[2.0, 3.0, -1.0]).unwrap();
+        // A' = 1e-9 * A and b' = 1e-9 * b give the same solution x.
+        let tiny = Matrix::from_vec(3, 3, a.data.iter().map(|&v| v * 1e-9).collect()).unwrap();
+        let b_tiny: Vec<f64> = b.iter().map(|&v| v * 1e-9).collect();
+        let x_hat = tiny.solve(&b_tiny).unwrap();
+        assert_relative_eq!(x_hat[0], 2.0, epsilon = 1e-10);
+        assert_relative_eq!(x_hat[1], 3.0, epsilon = 1e-10);
+        assert_relative_eq!(x_hat[2], -1.0, epsilon = 1e-10);
+
+        let singular = Matrix::from_vec(2, 2, vec![1.0, 2.0, 2.0, 4.0]).unwrap();
+        let scaled =
+            Matrix::from_vec(2, 2, singular.data.iter().map(|&v| v * 1e9).collect()).unwrap();
+        assert!(matches!(
+            scaled.solve(&[1.0, 2.0]),
+            Err(MlError::SingularMatrix)
+        ));
+    }
+
+    #[test]
+    fn solve_exact_singular_err() {
+        // [[1, 2], [2, 4]] has a zero pivot after elimination.
+        let a = Matrix::from_vec(2, 2, vec![1.0, 2.0, 2.0, 4.0]).unwrap();
+        assert!(matches!(a.solve(&[1.0, 2.0]), Err(MlError::SingularMatrix)));
+    }
+
+    #[test]
+    fn solve_near_singular_err() {
+        // [[1, 2], [2, 4 + 1e-14]] is numerically singular relative to its scale.
+        let a = Matrix::from_vec(2, 2, vec![1.0, 2.0, 2.0, 4.0 + 1e-14]).unwrap();
+        assert!(matches!(a.solve(&[1.0, 2.0]), Err(MlError::SingularMatrix)));
+    }
+
+    #[test]
+    fn solve_non_finite_input_err() {
+        let a = Matrix::from_vec(2, 2, vec![1.0, f64::NAN, 3.0, 4.0]).unwrap();
+        assert!(matches!(
+            a.solve(&[1.0, 2.0]),
+            Err(MlError::InvalidParameter { .. })
+        ));
+        let a = Matrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert!(matches!(
+            a.solve(&[1.0, f64::NAN]),
+            Err(MlError::InvalidParameter { .. })
+        ));
+        let a = Matrix::from_vec(2, 2, vec![f64::INFINITY, 2.0, 3.0, 4.0]).unwrap();
+        assert!(matches!(
+            a.solve(&[1.0, 2.0]),
+            Err(MlError::InvalidParameter { .. })
+        ));
+        let a = Matrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert!(matches!(
+            a.solve(&[f64::INFINITY, 2.0]),
+            Err(MlError::InvalidParameter { .. })
+        ));
+        let a = Matrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert!(matches!(
+            a.solve(&[1.0, f64::NEG_INFINITY]),
+            Err(MlError::InvalidParameter { .. })
+        ));
+    }
+
+    // --- Display ---
+
+    #[test]
+    fn display_formats() {
+        let m = Matrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert_eq!(format!("{m}"), "[1, 2]\n[3, 4]");
     }
 }

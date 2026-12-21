@@ -62,4 +62,11 @@ pub enum MlError {
     /// data rows at all.
     #[error("csv input is empty: no data rows")]
     CsvEmpty,
+
+    /// A square linear system is singular, or numerically singular
+    /// under the pivot tolerance. No finite solution exists (or none
+    /// can be trusted), so the solver returns an error instead of
+    /// returning NaN/garbage.
+    #[error("matrix is singular: no unique solution")]
+    SingularMatrix,
 }

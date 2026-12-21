@@ -49,6 +49,19 @@ pub trait Transformer { // preprocessors (scalers, encoders)
   returns `MlError::NotFitted`.
 - No `unwrap`/`expect`/`panic!` in library code; errors propagate via `Result`.
 
+## Error shapes are approximate
+
+Shape errors carry `(rows, cols)` pairs as *descriptions*, not as exact input
+shapes. For a single 1-D input (`&[f64]` or `Vector`) we report `(len, 0)`,
+because a vector has no columns; `Matrix::get`/index helpers likewise pass the
+index itself as `(row, col)`. This is why `(2, 3)` vs `(3, 2)` stays distinct
+when both sides are matrices, but a shape error against a flat slice cannot
+name a column count.
+
+Treat those tuples as human-readable diagnostics: compare errors with
+`matches!(err, MlError::ShapeMismatch { .. })` or by variant, never by
+equality against an expected pair.
+
 ## Open question: K-Means
 
 K-Means sits between the supervised and preprocessor categories:
