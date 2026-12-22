@@ -17,6 +17,8 @@ pub mod data;
 pub mod error;
 pub mod linalg;
 pub mod metrics;
+pub mod models;
+pub mod optim;
 pub mod traits;
 
 pub use error::MlError;
